@@ -3,102 +3,92 @@ package com.synervoz.voicecommunicationapp
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.MenuItem
 import android.view.WindowManager
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.commit
-import androidx.fragment.app.replace
-import androidx.lifecycle.lifecycleScope
-import com.synervoz.switchboard.sdk.SwitchboardSDK
+import com.synervoz.switchboard.sdk.Switchboard
 import com.synervoz.switchboardagora.AgoraExtension
-import com.synervoz.voicecommunicationapp.databinding.ActivityMainBinding
-import com.synervoz.voicecommunicationapp.ui.room.RoomFragment
-import kotlinx.coroutines.launch
+import com.synervoz.voicecommunicationapp.ui.room.RoomScreen
+import com.synervoz.voicecommunicationapp.ui.theme.VoiceCommunicationAppTheme
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
 
-    private lateinit var binding: ActivityMainBinding
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        SwitchboardSDK.initialize(this, Config.clientID, Config.clientSecret)
         AgoraExtension.initialize(Config.agoraAppID)
-
-        if (!requestPermission()) return
-        if (savedInstanceState == null) {
-            lifecycleScope.launch {
-                supportFragmentManager.commit {
-                    replace<RoomFragment>(R.id.container)
-                    setReorderingAllowed(true)
-                }
-            }
-        }
-    }
-
-    private fun requestPermission(): Boolean {
-        val permissions = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
+        Switchboard.initialize(
+            this,
+            Config.clientID,
+            Config.clientSecret,
+            mapOf("Agora" to mapOf("agoraAppID" to Config.agoraAppID)),
         )
 
-        for (permission in permissions) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    permission
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(this, permissions, 0)
-                return false
-            }
-        }
-
-        return true
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 0 || grantResults.isEmpty() || grantResults.size != permissions.size) return
-        var hasAllPermissions = true
-
-        for (grantResult in grantResults)
-            if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                hasAllPermissions = false
-                Toast.makeText(
-                    applicationContext,
-                    "Please allow all permissions for the app.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        if (hasAllPermissions) {
-            lifecycleScope.launch {
-                supportFragmentManager.commit {
-                    replace<RoomFragment>(R.id.container)
-                    setReorderingAllowed(true)
+        setContent {
+            VoiceCommunicationAppTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    MicrophonePermissionGate {
+                        RoomScreen()
+                    }
                 }
             }
         }
     }
+}
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            android.R.id.home -> {
-                onBackPressed()
-                return true
-            }
-        }
-        return super.onOptionsItemSelected(item)
+@Composable
+private fun MicrophonePermissionGate(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        granted = isGranted
+    }
+    LaunchedEffect(Unit) {
+        if (!granted) launcher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    override fun onBackPressed() {
-        supportFragmentManager.popBackStack()
+    if (granted) {
+        content()
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Microphone permission is required for voice communication.")
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { launcher.launch(Manifest.permission.RECORD_AUDIO) }) {
+                Text("Grant permission")
+            }
+        }
     }
 }
