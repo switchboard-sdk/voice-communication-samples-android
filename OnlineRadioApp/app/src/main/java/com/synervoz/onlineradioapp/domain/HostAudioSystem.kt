@@ -1,107 +1,119 @@
 package com.synervoz.onlineradioapp.domain
 
 import android.content.Context
-import com.synervoz.switchboard.sdk.audioengine.AudioEngine
-import com.synervoz.switchboard.sdk.audiograph.AudioGraph
-import com.synervoz.switchboard.sdk.audiographnodes.AudioPlayerNode
-import com.synervoz.switchboard.sdk.audiographnodes.BusSplitterNode
-import com.synervoz.switchboard.sdk.audiographnodes.MixerNode
-import com.synervoz.switchboard.sdk.audiographnodes.MultiChannelToMonoNode
-import com.synervoz.switchboard.sdk.audiographnodes.MusicDuckingNode
-import com.synervoz.switchboard.sdk.audiographnodes.ResampledSinkNode
-import com.synervoz.switchboardagora.rooms.RoomManager
+import com.synervoz.switchboard.sdk.Switchboard
+import java.io.File
 
-class HostAudioSystem(context: Context, roomManager: RoomManager) {
-    val audioEngine = AudioEngine(context = context, microphoneEnabled = true)
-    val audioGraph = AudioGraph()
+/**
+ * Host broadcast pipeline on the SwitchboardSDK v3 JSON graph API.
+ *
+ * The microphone and the looping music/sound-effect players are mixed (with the mic ducking
+ * the music via [MusicDucking]) and sent to the Agora channel through an `Agora.Sink`
+ * (wrapped in a `ResampledSink`). The ducked mix is also rendered locally so the host hears
+ * what is being broadcast. The Agora node binds to the shared AgoraEngine that the
+ * [CommunicationSystem]'s RoomManager manages.
+ */
+class HostAudioSystem(private val context: Context) {
 
-    val agoraResampledSinkNode = ResampledSinkNode()
-
-    val musicPlayerNode = AudioPlayerNode()
-    val effectsPlayerNode = AudioPlayerNode()
-    val playerMixerNode = MixerNode()
-
-    val inputSplitterNode = BusSplitterNode()
-    val inputMultiChannelToMonoNode = MultiChannelToMonoNode()
-
-    val musicDuckingNode = MusicDuckingNode()
-    val duckingSplitterNode = BusSplitterNode()
-
-    val agoraOutputMixerNode = MixerNode()
-    val multiChannelToMonoNode = MultiChannelToMonoNode()
+    private var engineId: String = ""
 
     val isPlaying: Boolean
-        get() = musicPlayerNode.isPlaying
-
-    init {
-        agoraResampledSinkNode.setSinkNode(roomManager.sinkNode)
-        agoraResampledSinkNode.internalSampleRate = roomManager.getAudioBus().sampleRate
-
-        musicPlayerNode.isLoopingEnabled = true
-
-        audioGraph.addNode(agoraResampledSinkNode)
-        audioGraph.addNode(musicPlayerNode)
-        audioGraph.addNode(effectsPlayerNode)
-        audioGraph.addNode(playerMixerNode)
-        audioGraph.addNode(inputSplitterNode)
-        audioGraph.addNode(inputMultiChannelToMonoNode)
-        audioGraph.addNode(musicDuckingNode)
-        audioGraph.addNode(duckingSplitterNode)
-        audioGraph.addNode(agoraOutputMixerNode)
-        audioGraph.addNode(multiChannelToMonoNode)
-
-        audioGraph.connect(effectsPlayerNode, playerMixerNode)
-
-        audioGraph.connect(musicPlayerNode, playerMixerNode)
-        audioGraph.connect(playerMixerNode, musicDuckingNode)
-
-        audioGraph.connect(audioGraph.inputNode, inputSplitterNode)
-        audioGraph.connect(inputSplitterNode, inputMultiChannelToMonoNode)
-        audioGraph.connect(inputMultiChannelToMonoNode, musicDuckingNode)
-
-        audioGraph.connect(musicDuckingNode, duckingSplitterNode)
-
-        audioGraph.connect(inputSplitterNode, agoraOutputMixerNode)
-        audioGraph.connect(duckingSplitterNode, agoraOutputMixerNode)
-        audioGraph.connect(agoraOutputMixerNode, multiChannelToMonoNode)
-        audioGraph.connect(multiChannelToMonoNode, agoraResampledSinkNode)
-
-        audioGraph.connect(duckingSplitterNode, audioGraph.outputNode)
-    }
+        get() = readBoolean(MUSIC_PLAYER, "isPlaying")
 
     fun start() {
-        audioEngine.start(audioGraph)
+        val musicPath = copyAssetToCache("EMH-My_Lover.mp3").absolutePath
+        val effectsPath = copyAssetToCache("airhorn.mp3").absolutePath
+
+        val result = Switchboard.createEngine(GRAPH_JSON)
+        if (result.isError) {
+            throw RuntimeException("Failed to create audio engine: ${result.error}")
+        }
+        engineId = result.value!!
+
+        Switchboard.callAction(MUSIC_PLAYER, "load", mapOf("audioFilePath" to musicPath))
+        Switchboard.callAction(EFFECTS_PLAYER, "load", mapOf("audioFilePath" to effectsPath))
+
+        Switchboard.callAction(engineId, "start")
     }
 
     fun stop() {
-        audioEngine.stop()
+        if (engineId.isEmpty()) return
+        Switchboard.callAction(engineId, "stop")
+        Switchboard.destroyEngine(engineId)
+        engineId = ""
     }
 
     fun playMusic() {
-        musicPlayerNode.play()
+        Switchboard.callAction(MUSIC_PLAYER, "play")
     }
 
     fun pauseMusic() {
-        musicPlayerNode.pause()
+        Switchboard.callAction(MUSIC_PLAYER, "pause")
     }
 
     fun playSoundEffect() {
-        effectsPlayerNode.stop()
-        effectsPlayerNode.play()
+        Switchboard.callAction(EFFECTS_PLAYER, "stop")
+        Switchboard.callAction(EFFECTS_PLAYER, "play")
     }
 
-    fun close() {
-        audioGraph.close()
-        audioEngine.close()
-        agoraResampledSinkNode.close()
-        musicPlayerNode.close()
-        effectsPlayerNode.close()
-        playerMixerNode.close()
-        inputSplitterNode.close()
-        inputMultiChannelToMonoNode.close()
-        musicDuckingNode.close()
-        duckingSplitterNode.close()
-        agoraOutputMixerNode.close()
-        multiChannelToMonoNode.close()
+    private fun readBoolean(objectId: String, key: String): Boolean {
+        val result = Switchboard.getValue(objectId, key)
+        return if (result.isError) false else (result.value as? Boolean ?: false)
+    }
+
+    private fun copyAssetToCache(assetName: String): File {
+        val outFile = File(context.cacheDir, assetName)
+        if (!outFile.exists()) {
+            context.assets.open(assetName).use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        return outFile
+    }
+
+    companion object {
+        private const val MUSIC_PLAYER = "musicPlayer"
+        private const val EFFECTS_PLAYER = "effectsPlayer"
+
+        private val GRAPH_JSON = """
+            {
+              "type": "Realtime",
+              "config": {
+                "microphoneEnabled": true,
+                "graph": {
+                  "nodes": [
+                    { "id": "musicPlayer", "type": "AudioPlayer", "config": { "isLoopingEnabled": true } },
+                    { "id": "effectsPlayer", "type": "AudioPlayer" },
+                    { "id": "playerMixer", "type": "Mixer" },
+                    { "id": "inputSplitter", "type": "BusSplitter" },
+                    { "id": "inputMultiChannelToMono", "type": "MultiChannelToMono" },
+                    { "id": "musicDucking", "type": "MusicDucking" },
+                    { "id": "duckingSplitter", "type": "BusSplitter" },
+                    { "id": "agoraOutputMixer", "type": "Mixer" },
+                    { "id": "multiChannelToMono", "type": "MultiChannelToMono" },
+                    {
+                      "id": "agoraSink",
+                      "type": "ResampledSink",
+                      "config": { "sampleRate": 48000, "node": { "id": "agoraSinkNode", "type": "Agora.Sink" } }
+                    }
+                  ],
+                  "connections": [
+                    { "sourceNode": "effectsPlayer", "destinationNode": "playerMixer" },
+                    { "sourceNode": "musicPlayer", "destinationNode": "playerMixer" },
+                    { "sourceNode": "playerMixer", "destinationNode": "musicDucking" },
+                    { "sourceNode": "inputNode", "destinationNode": "inputSplitter" },
+                    { "sourceNode": "inputSplitter", "destinationNode": "inputMultiChannelToMono" },
+                    { "sourceNode": "inputMultiChannelToMono", "destinationNode": "musicDucking" },
+                    { "sourceNode": "musicDucking", "destinationNode": "duckingSplitter" },
+                    { "sourceNode": "inputSplitter", "destinationNode": "agoraOutputMixer" },
+                    { "sourceNode": "duckingSplitter", "destinationNode": "agoraOutputMixer" },
+                    { "sourceNode": "agoraOutputMixer", "destinationNode": "multiChannelToMono" },
+                    { "sourceNode": "multiChannelToMono", "destinationNode": "agoraSink" },
+                    { "sourceNode": "duckingSplitter", "destinationNode": "outputNode" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
     }
 }

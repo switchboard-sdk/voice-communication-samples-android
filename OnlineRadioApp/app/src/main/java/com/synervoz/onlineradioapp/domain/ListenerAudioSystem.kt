@@ -1,41 +1,57 @@
 package com.synervoz.onlineradioapp.domain
 
-import android.content.Context
-import com.synervoz.switchboard.sdk.audioengine.AudioEngine
-import com.synervoz.switchboard.sdk.audiograph.AudioGraph
-import com.synervoz.switchboard.sdk.audiographnodes.MonoToMultiChannelNode
-import com.synervoz.switchboard.sdk.audiographnodes.ResampledSourceNode
-import com.synervoz.switchboardagora.rooms.RoomManager
+import com.synervoz.switchboard.sdk.Switchboard
 
-class ListenerAudioSystem(context: Context, roomManager: RoomManager) {
-    val audioEngine = AudioEngine(context = context, microphoneEnabled = true)
-    val audioGraph = AudioGraph()
-    val agoraResampledSourceNode = ResampledSourceNode()
-    val monoToMultiChannelNode = MonoToMultiChannelNode()
+/**
+ * Listener playback pipeline on the SwitchboardSDK v3 JSON graph API.
+ *
+ * Audio from the Agora channel arrives through an `Agora.Source` (wrapped in a
+ * `ResampledSource`), is upmixed to the device channel count and rendered to the speaker.
+ * The Agora node binds to the shared AgoraEngine that the [CommunicationSystem]'s
+ * RoomManager manages.
+ */
+class ListenerAudioSystem {
 
-    init {
-        agoraResampledSourceNode.setSourceNode(roomManager.sourceNode)
-        agoraResampledSourceNode.internalSampleRate = roomManager.getAudioBus().sampleRate
-
-        audioGraph.addNode(agoraResampledSourceNode)
-        audioGraph.addNode(monoToMultiChannelNode)
-
-        audioGraph.connect(agoraResampledSourceNode, monoToMultiChannelNode)
-        audioGraph.connect(monoToMultiChannelNode, audioGraph.outputNode)
-    }
+    private var engineId: String = ""
 
     fun start() {
-        audioEngine.start(audioGraph)
+        val result = Switchboard.createEngine(GRAPH_JSON)
+        if (result.isError) {
+            throw RuntimeException("Failed to create audio engine: ${result.error}")
+        }
+        engineId = result.value!!
+        Switchboard.callAction(engineId, "start")
     }
 
     fun stop() {
-        audioEngine.stop()
+        if (engineId.isEmpty()) return
+        Switchboard.callAction(engineId, "stop")
+        Switchboard.destroyEngine(engineId)
+        engineId = ""
     }
 
-    fun close() {
-        audioGraph.close()
-        audioEngine.close()
-        agoraResampledSourceNode.close()
-        monoToMultiChannelNode.close()
+    companion object {
+        private val GRAPH_JSON = """
+            {
+              "type": "Realtime",
+              "config": {
+                "microphoneEnabled": true,
+                "graph": {
+                  "nodes": [
+                    {
+                      "id": "agoraSource",
+                      "type": "ResampledSource",
+                      "config": { "sampleRate": 48000, "node": { "id": "agoraSourceNode", "type": "Agora.Source" } }
+                    },
+                    { "id": "monoToMultiChannel", "type": "MonoToMultiChannel" }
+                  ],
+                  "connections": [
+                    { "sourceNode": "agoraSource", "destinationNode": "monoToMultiChannel" },
+                    { "sourceNode": "monoToMultiChannel", "destinationNode": "outputNode" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
     }
 }

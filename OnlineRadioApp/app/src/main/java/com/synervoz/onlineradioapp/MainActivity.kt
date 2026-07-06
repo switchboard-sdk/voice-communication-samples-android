@@ -3,111 +3,135 @@ package com.synervoz.onlineradioapp
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.MenuItem
 import android.view.WindowManager
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.Fragment
-import androidx.fragment.app.commit
-import androidx.fragment.app.replace
-import androidx.lifecycle.lifecycleScope
-import com.synervoz.switchboard.sdk.SwitchboardSDK
+import com.synervoz.switchboard.sdk.Switchboard
 import com.synervoz.switchboardagora.AgoraExtension
-import com.synervoz.onlineradioapp.databinding.ActivityMainBinding
-import com.synervoz.onlineradioapp.ui.role.RoleFragment
-import kotlinx.coroutines.launch
+import com.synervoz.onlineradioapp.ui.host.HostScreen
+import com.synervoz.onlineradioapp.ui.listener.ListenerScreen
+import com.synervoz.onlineradioapp.ui.theme.OnlineRadioAppTheme
 
-class MainActivity : AppCompatActivity() {
+private enum class Screen { ROLE, HOST, LISTENER }
 
-    private lateinit var binding: ActivityMainBinding
+class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        SwitchboardSDK.initialize(this, Config.clientID, Config.clientSecret)
-        AgoraExtension.initialize(Config.agoraAppID)
-
-        if (!requestPermission()) return
-        if (savedInstanceState == null) {
-            lifecycleScope.launch {
-                supportFragmentManager.commit {
-                    replace<RoleFragment>(R.id.container)
-                    setReorderingAllowed(true)
-                }
-            }
-        }
-    }
-
-    fun pushFragment(fragment: Fragment) {
-        supportFragmentManager.commit {
-            add(R.id.container, fragment)
-            setReorderingAllowed(true)
-            addToBackStack(fragment.javaClass.name)
-        }
-    }
-
-    private fun requestPermission(): Boolean {
-        val permissions = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
+        // appID/appSecret + apiBaseURL are needed so the room layer can fetch an Agora token
+        // from the Switchboard token server when joining a channel.
+        AgoraExtension.initialize(
+            Config.agoraAppID,
+            Config.clientID,
+            Config.clientSecret,
+            "https://api.switchboard.audio/",
+        )
+        Switchboard.initialize(
+            this,
+            Config.clientID,
+            Config.clientSecret,
+            mapOf("Agora" to mapOf("agoraAppID" to Config.agoraAppID)),
         )
 
-        for (permission in permissions) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    permission
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(this, permissions, 0)
-                return false
-            }
-        }
-
-        return true
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 0 || grantResults.isEmpty() || grantResults.size != permissions.size) return
-        var hasAllPermissions = true
-
-        for (grantResult in grantResults)
-            if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                hasAllPermissions = false
-                Toast.makeText(
-                    applicationContext,
-                    "Please allow all permissions for the app.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        if (hasAllPermissions) {
-            lifecycleScope.launch {
-                supportFragmentManager.commit {
-                    replace<RoleFragment>(R.id.container)
-                    setReorderingAllowed(true)
+        setContent {
+            OnlineRadioAppTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    MicrophonePermissionGate {
+                        AppNavigation()
+                    }
                 }
             }
         }
     }
+}
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            android.R.id.home -> {
-                onBackPressed()
-                return true
-            }
-        }
-        return super.onOptionsItemSelected(item)
+@Composable
+private fun AppNavigation() {
+    var screen by remember { mutableStateOf(Screen.ROLE) }
+    when (screen) {
+        Screen.ROLE -> RoleScreen(
+            onHost = { screen = Screen.HOST },
+            onListener = { screen = Screen.LISTENER },
+        )
+        // A fresh screen instance is created per role so its ViewModel (and audio/room
+        // systems) are torn down when navigating away.
+        Screen.HOST -> HostScreen()
+        Screen.LISTENER -> ListenerScreen()
+    }
+}
+
+@Composable
+private fun RoleScreen(onHost: () -> Unit, onListener: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = "Online Radio", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(24.dp))
+        Text(text = "Choose a role.")
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onHost, modifier = Modifier.fillMaxWidth()) { Text("Host") }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onListener, modifier = Modifier.fillMaxWidth()) { Text("Listener") }
+    }
+}
+
+@Composable
+private fun MicrophonePermissionGate(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        granted = isGranted
+    }
+    LaunchedEffect(Unit) {
+        if (!granted) launcher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    override fun onBackPressed() {
-        supportFragmentManager.popBackStack()
+    if (granted) {
+        content()
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Microphone permission is required.")
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { launcher.launch(Manifest.permission.RECORD_AUDIO) }) {
+                Text("Grant permission")
+            }
+        }
     }
 }
