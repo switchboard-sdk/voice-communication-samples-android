@@ -40,7 +40,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        AgoraExtension.initialize(Config.agoraAppID)
+        // appID/appSecret + apiBaseURL are needed so the room layer can fetch an Agora token
+        // from the Switchboard token server when joining a channel.
+        AgoraExtension.initialize(
+            Config.agoraAppID,
+            Config.clientID,
+            Config.clientSecret,
+            "https://api.switchboard.audio/",
+        )
         Switchboard.initialize(
             this,
             Config.clientID,
