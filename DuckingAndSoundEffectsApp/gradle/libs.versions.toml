@@ -8,7 +8,7 @@ lifecycle = "2.6.1"
 activityCompose = "1.8.0"
 kotlin = "2.2.10"
 composeBom = "2026.02.01"
-switchboard = "3.2.3"
+switchboard = "3.2.4"
 agoraRtc = "3.7.0"
 
 [libraries]
