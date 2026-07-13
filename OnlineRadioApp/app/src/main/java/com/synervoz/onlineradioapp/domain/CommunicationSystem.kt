@@ -1,13 +1,10 @@
 package com.synervoz.onlineradioapp.domain
 
 import android.content.Context
-import android.view.SurfaceView
 import com.synervoz.switchboardagora.rooms.Room
 import com.synervoz.switchboardagora.rooms.RoomConnectionState
 import com.synervoz.switchboardagora.rooms.RoomInterface
 import com.synervoz.switchboardagora.rooms.RoomManager
-import com.synervoz.switchboardagora.rooms.SubscriberVideoView
-import com.synervoz.onlineradioapp.Config
 
 enum class State {
     JOINING, JOINED, LEAVING, LEFT;
@@ -139,15 +136,5 @@ class CommunicationSystem(context: Context, private val isHost: Boolean) {
         override fun userDidMute(userID: String) {}
 
         override fun userDidUnmute(userID: String) {}
-
-        override fun didUpdatePublisherVideoView(view: SurfaceView?) {}
-
-        override fun didUpdateSubscriberVideoViews(views: ArrayList<SubscriberVideoView>) {}
-
-        override fun videoDidMute(userID: String) {}
-
-        override fun videoDidUnmute(userID: String) {}
-
-        override fun videoPublisherState(mute: Boolean) {}
     }
 }

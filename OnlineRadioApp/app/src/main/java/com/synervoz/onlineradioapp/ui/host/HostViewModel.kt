@@ -1,113 +1,101 @@
 package com.synervoz.onlineradioapp.ui.host
 
 import android.app.Application
-import android.content.Context
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.synervoz.onlineradioapp.domain.CommunicationDelegate
 import com.synervoz.onlineradioapp.domain.CommunicationSystem
 import com.synervoz.onlineradioapp.domain.HostAudioSystem
-import com.synervoz.onlineradioapp.ui.common.BaseViewModel
-import com.synervoz.onlineradioapp.ui.common.SideEffect
-import com.synervoz.onlineradioapp.ui.common.ViewState
-import com.synervoz.switchboard.sdk.Codec
-import com.synervoz.switchboard.sdk.utils.AssetLoader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-sealed class HostViewState : ViewState {
-    object Loading : HostViewState()
-    object Left : HostViewState()
-    object Joined : HostViewState()
-}
-
-sealed class HostSideEffect : SideEffect {
-    data class MusicPlaying(val isPlaying: Boolean): HostSideEffect()
-    data class Error(val error: String) : HostSideEffect()
-}
+data class HostUiState(
+    val isBroadcasting: Boolean = false,
+    val isLoading: Boolean = false,
+    val channelName: String = "",
+    val isMusicPlaying: Boolean = false,
+    val error: String? = null,
+)
 
 class HostViewModel(
-    context: Context,
     private val audioSystem: HostAudioSystem,
-    private val communicationSystem: CommunicationSystem
-) : BaseViewModel<HostViewState>(HostViewState.Left), CommunicationDelegate {
+    private val communicationSystem: CommunicationSystem,
+) : ViewModel(), CommunicationDelegate {
+
+    private val _uiState = MutableStateFlow(HostUiState())
+    val uiState = _uiState.asStateFlow()
 
     init {
         communicationSystem.delegate = this
-        audioSystem.musicPlayerNode.load(AssetLoader.load(context, "EMH-My_Lover.mp3"), Codec.createFromFileName("EMH-My_Lover.mp3"))
-        audioSystem.effectsPlayerNode.load(AssetLoader.load(context, "airhorn.mp3"), Codec.createFromFileName("airhorn.mp3"))
-    }
-
-    fun toggleJoin(name: String, roomID: String) {
-        viewModelScope.launch {
-            emitViewState(HostViewState.Loading)
-
-            if (communicationSystem.joined) {
-                communicationSystem.leave()
-            } else {
-                communicationSystem.join(name, roomID)
-            }
-        }
     }
 
     fun start() {
         audioSystem.start()
     }
 
-    fun stop() {
-        communicationSystem.leave()
-        audioSystem.stop()
+    fun toggleJoin(channelName: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, channelName = channelName) }
+            if (communicationSystem.joined) {
+                communicationSystem.leave()
+            } else {
+                communicationSystem.join("host", channelName)
+            }
+        }
     }
 
     fun toggleMusic() {
         if (audioSystem.isPlaying) {
             audioSystem.pauseMusic()
-            viewModelScope.launch {
-                emitSideEffect(HostSideEffect.MusicPlaying(false))
-            }
+            _uiState.update { it.copy(isMusicPlaying = false) }
         } else {
             audioSystem.playMusic()
-            viewModelScope.launch {
-                emitSideEffect(HostSideEffect.MusicPlaying(true))
-            }
+            _uiState.update { it.copy(isMusicPlaying = true) }
         }
     }
 
-    fun toggleSoundEffect() {
+    fun playSoundEffect() {
         audioSystem.playSoundEffect()
     }
 
+    fun errorShown() {
+        _uiState.update { it.copy(error = null) }
+    }
+
     override fun joined() {
-        viewModelScope.launch {
-            emitViewState(HostViewState.Joined)
-        }
+        _uiState.update { it.copy(isBroadcasting = true, isLoading = false) }
     }
 
     override fun left() {
-        viewModelScope.launch {
-            emitViewState(HostViewState.Left)
-        }
+        _uiState.update { it.copy(isBroadcasting = false, isLoading = false) }
     }
 
     override fun receivedError(error: Error) {
-        viewModelScope.launch {
-            emitSideEffect(HostSideEffect.Error(error.localizedMessage))
-            emitViewState(HostViewState.Left)
-        }
+        _uiState.update { it.copy(isLoading = false, isBroadcasting = false, error = error.localizedMessage) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        communicationSystem.leave()
+        audioSystem.stop()
     }
 
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val application = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as Application
+                val application = this[APPLICATION_KEY] as Application
+                // CommunicationSystem creates the RoomManager (and instantiates the shared
+                // AgoraEngine) that the AudioSystem's Agora graph nodes bind to, so it must
+                // be constructed first.
                 val communicationSystem = CommunicationSystem(application.applicationContext, isHost = true)
-                val audioSystem = HostAudioSystem(application.applicationContext, communicationSystem.roomManager)
-                HostViewModel(
-                    context = application.applicationContext,
-                    audioSystem = audioSystem,
-                    communicationSystem = communicationSystem
-                )
+                val audioSystem = HostAudioSystem(application.applicationContext)
+                HostViewModel(audioSystem = audioSystem, communicationSystem = communicationSystem)
             }
         }
     }

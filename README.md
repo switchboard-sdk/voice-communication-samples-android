@@ -4,13 +4,9 @@
 
 ## Setup
 
-Before opening the project please run:
+No manual setup step is required. The SwitchboardSDK and its Agora extension are declared as Gradle dependencies (see each app's `gradle/libs.versions.toml`) and resolved automatically from Maven when you build. Open any of the three app projects below in Android Studio, or run `./gradlew assembleDebug` inside it.
 
-```
-bash scripts/setup.sh
-```
-
-This will download the necessary libraries to build the project.
+The apps target **SwitchboardSDK 3.2.4** and are built with **Jetpack Compose** for the UI and the **v3 JSON audio-graph API** for the audio engine. To use the voice/room features, add your own Switchboard app credentials in the app config (the sample ships without them).
 
 ## [Voice Communication App](VoiceCommunicationApp/README.md)
 

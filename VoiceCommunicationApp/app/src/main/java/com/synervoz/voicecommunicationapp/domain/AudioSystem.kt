@@ -1,55 +1,67 @@
 package com.synervoz.voicecommunicationapp.domain
 
-import android.content.Context
-import com.synervoz.switchboard.sdk.audioengine.AudioEngine
-import com.synervoz.switchboard.sdk.audiograph.AudioGraph
-import com.synervoz.switchboard.sdk.audiographnodes.MonoToMultiChannelNode
-import com.synervoz.switchboard.sdk.audiographnodes.MultiChannelToMonoNode
-import com.synervoz.switchboard.sdk.audiographnodes.ResampledSinkNode
-import com.synervoz.switchboard.sdk.audiographnodes.ResampledSourceNode
-import com.synervoz.switchboardagora.rooms.RoomManager
+import com.synervoz.switchboard.sdk.Switchboard
 
-class AudioSystem(context: Context, roomManager: RoomManager) {
-    val audioEngine = AudioEngine(context = context, microphoneEnabled = true)
-    val audioGraph = AudioGraph()
-    val multiChannelToMonoNode = MultiChannelToMonoNode()
-    val agoraResampledSourceNode = ResampledSourceNode()
-    val agoraResampledSinkNode = ResampledSinkNode()
-    val monoToMultiChannelNode = MonoToMultiChannelNode()
+/**
+ * Two-way voice audio pipeline built on the SwitchboardSDK v3 JSON graph API.
+ *
+ * The microphone is captured, downmixed to mono and sent to the Agora channel via an
+ * `Agora.Sink` (wrapped in a `ResampledSink` to bridge the sample rates); audio from the
+ * channel arrives through an `Agora.Source` (wrapped in a `ResampledSource`), is upmixed to
+ * the device channel count and rendered to the speaker. The Agora nodes bind to the shared
+ * AgoraEngine that the [CommunicationSystem]'s RoomManager manages, so the room connection
+ * (join/leave/publish/subscribe) is handled there while this graph moves the audio.
+ */
+class AudioSystem {
 
-    init {
-        agoraResampledSourceNode.setSourceNode(roomManager.sourceNode)
-        agoraResampledSinkNode.setSinkNode(roomManager.sinkNode)
-
-        agoraResampledSourceNode.internalSampleRate = roomManager.getAudioBus().sampleRate
-        agoraResampledSinkNode.internalSampleRate = roomManager.getAudioBus().sampleRate
-
-        audioGraph.addNode(multiChannelToMonoNode)
-        audioGraph.addNode(agoraResampledSourceNode)
-        audioGraph.addNode(agoraResampledSinkNode)
-        audioGraph.addNode(monoToMultiChannelNode)
-
-        audioGraph.connect(audioGraph.inputNode, multiChannelToMonoNode)
-        audioGraph.connect(multiChannelToMonoNode, agoraResampledSinkNode)
-
-        audioGraph.connect(agoraResampledSourceNode, monoToMultiChannelNode)
-        audioGraph.connect(monoToMultiChannelNode, audioGraph.outputNode)
-    }
+    private var engineId: String = ""
 
     fun start() {
-        audioEngine.start(audioGraph)
+        val result = Switchboard.createEngine(GRAPH_JSON)
+        if (result.isError) {
+            throw RuntimeException("Failed to create audio engine: ${result.error}")
+        }
+        engineId = result.value!!
+        Switchboard.callAction(engineId, "start")
     }
 
     fun stop() {
-        audioEngine.stop()
+        if (engineId.isEmpty()) return
+        Switchboard.callAction(engineId, "stop")
+        Switchboard.destroyEngine(engineId)
+        engineId = ""
     }
 
-    fun close() {
-        audioGraph.close()
-        audioEngine.close()
-        multiChannelToMonoNode.close()
-        agoraResampledSourceNode.close()
-        agoraResampledSinkNode.close()
-        monoToMultiChannelNode.close()
+    companion object {
+        private val GRAPH_JSON = """
+            {
+              "type": "Realtime",
+              "config": {
+                "microphoneEnabled": true,
+                "graph": {
+                  "nodes": [
+                    { "id": "multiChannelToMono", "type": "MultiChannelToMono" },
+                    {
+                      "id": "agoraSink",
+                      "type": "ResampledSink",
+                      "config": { "sampleRate": 48000, "node": { "id": "agoraSinkNode", "type": "Agora.Sink" } }
+                    },
+                    {
+                      "id": "agoraSource",
+                      "type": "ResampledSource",
+                      "config": { "sampleRate": 48000, "node": { "id": "agoraSourceNode", "type": "Agora.Source" } }
+                    },
+                    { "id": "monoToMultiChannel", "type": "MonoToMultiChannel" }
+                  ],
+                  "connections": [
+                    { "sourceNode": "inputNode", "destinationNode": "multiChannelToMono" },
+                    { "sourceNode": "multiChannelToMono", "destinationNode": "agoraSink" },
+                    { "sourceNode": "agoraSource", "destinationNode": "monoToMultiChannel" },
+                    { "sourceNode": "monoToMultiChannel", "destinationNode": "outputNode" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
     }
 }
